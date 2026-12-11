@@ -11,22 +11,7 @@
 # ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 # OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-"""Show Windows capture-protected desktop windows in a live, topmost panel.
-
-Run with `py tournament_overlay_check.py` on Windows 10 (version 2004 or
-later) or Windows 11, using Python 3.10+ with Tkinter. Use a full-display
-capture of the game monitor. Put the game in borderless windowed mode and
-move the panel onto that monitor. Check the live timestamp in the stream.
-
-This reads display affinity on top-level windows on the current desktop.
-Legitimate apps can use capture protection. Review matches in context.
-In-game rendering, content without a readable affinity, and a modified
-client can escape detection. Exclusive fullscreen games and other
-topmost windows can obscure the panel.
-
-The script works offline. Findings stay in memory and include the
-executable name, PID, and capture mode.
-"""
+"""Show capture-protected windows during Flee the Facility tournaments."""
 
 from __future__ import annotations
 
@@ -146,7 +131,7 @@ def show_overlay(root, scanner):
     import tkinter as tk
     from tkinter import font, ttk
 
-    root.title("Tournament Overlay Check")
+    root.title("Flee External Detector")
     root.attributes("-topmost", True)
 
     panel = ttk.Frame(root, padding=12)
@@ -242,12 +227,12 @@ def show_overlay(root, scanner):
 
 def main():
     if sys.platform != "win32":
-        raise SystemExit("Tournament Overlay Check requires Windows.")
+        raise SystemExit("Flee External Detector requires Windows.")
 
     try:
         import tkinter as tk
     except ImportError:
-        raise SystemExit("Install Python with Tcl/Tk support to run Tournament Overlay Check.") from None
+        raise SystemExit("Install Python with Tcl/Tk support to run Flee External Detector.") from None
 
     root = tk.Tk()
     show_overlay(root, DesktopScanner())

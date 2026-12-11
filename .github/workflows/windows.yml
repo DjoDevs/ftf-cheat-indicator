@@ -24,8 +24,8 @@ jobs:
         run: .\build.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: TournamentOverlayCheck-windows-x64
-          path: dist/TournamentOverlayCheck.exe
+          name: FleeExternalDetector-windows-x64
+          path: dist/FleeExternalDetector.exe
           if-no-files-found: error
 
   release:
@@ -37,11 +37,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: TournamentOverlayCheck-windows-x64
+          name: FleeExternalDetector-windows-x64
       - name: Publish the executable
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" TournamentOverlayCheck.exe \
-            --verify-tag --title "Tournament Overlay Check $GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" FleeExternalDetector.exe \
+            --verify-tag --title "Flee External Detector $GITHUB_REF_NAME" --notes "Windows x64"

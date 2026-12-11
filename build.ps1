@@ -20,10 +20,10 @@ try {
     & $buildPython -m PyInstaller --noconfirm --onefile --windowed --noupx `
         --add-data 'LICENSE:licenses' --add-data 'licenses:licenses' `
         --add-data "${pythonLicense}:licenses/Python" --add-data "${packagerLicense}:licenses/PyInstaller" `
-        --name TournamentOverlayCheck tournament_overlay_check.py
-    if ($LASTEXITCODE -ne 0) { throw 'Could not build TournamentOverlayCheck.exe.' }
+        --name FleeExternalDetector flee_external_detector.py
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build FleeExternalDetector.exe.' }
 
-    $executable = Get-Item -LiteralPath 'dist\TournamentOverlayCheck.exe'
+    $executable = Get-Item -LiteralPath 'dist\FleeExternalDetector.exe'
     $digest = Get-FileHash -Algorithm SHA256 -LiteralPath $executable.FullName
     Write-Output $executable.FullName
     Write-Output "SHA-256 $($digest.Hash)"
