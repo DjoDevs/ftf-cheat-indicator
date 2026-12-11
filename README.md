@@ -1,12 +1,12 @@
 # FTF Cheat Indicator
 
-Windows overlay checker for Flee the Facility. A red light means capture protection was detected. The table shows the detection type, process name, and PID. Green means no flags were found in the windows the scan could read. Gray means the scan is unavailable.
+One dot for Flee the Facility. It starts green when no Windows capture flags are found, turns red when there’s a match, and goes gray if the scan is unavailable.
 
 **[Download FTFCheatIndicator.exe](../../releases/latest/download/FTFCheatIndicator.exe)** for Windows 10 or 11 (x64).
 
-Play in borderless windowed mode, stream the full game monitor, and keep the detector and its timestamp visible. Legitimate apps can also be flagged, and some externals can escape detection.
+Drag the dot to move it. Right-click to change the size or colors, or to exit. Left-click to see the scan time, detection type, process name, and PID.
 
-The detector uses Win32 display affinity. macOS, Android, iPhone, and iPad are unsupported.
+Use borderless windowed mode and stream the full game monitor. Legitimate apps can also be flagged, and some externals can escape detection.
 
 ## Build
 

@@ -17,9 +17,13 @@ from __future__ import annotations
 
 import ctypes as ct
 from ctypes import wintypes as win
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import PureWindowsPath
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
 import sys
 import time
 
@@ -34,6 +38,8 @@ RECENT_SECONDS = 30
 INDICATOR_CLEAR = "#72f358"
 INDICATOR_DETECTED = "#ff5366"
 INDICATOR_UNAVAILABLE = "#a5b3ce"
+DOT_SIZES = (12, 16, 24, 32)
+DEFAULT_DOT_SIZE = 16
 
 CAPTURE_MODES = {
     WDA_EXCLUDEFROMCAPTURE: "Excluded from capture",
@@ -131,118 +137,181 @@ class DesktopScanner:
         return ScanResult(findings, readable, unreadable)
 
 
-def show_overlay(root, scanner):
+def show_overlay(root, scanner, settings_path=None):
     import tkinter as tk
-    from tkinter import font, ttk
+    from tkinter import colorchooser
+
+    if settings_path is None:
+        local_app_data = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        settings_path = local_app_data / "FTF Cheat Indicator" / "dot.json"
+    try:
+        saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
 
     root.title("FTF Cheat Indicator")
+    root.overrideredirect(True)
     root.attributes("-topmost", True)
 
-    panel_color = "#151c30"
-    table_color = "#1b253d"
-    heading_color = "#293757"
-    text_color = "#f4f7ff"
-    muted_text = "#c2cde3"
+    size = saved.get("size")
+    diameter = tk.IntVar(root, value=size if type(size) is int and size in DOT_SIZES else DEFAULT_DOT_SIZE)
+    colors = {"clear": INDICATOR_CLEAR, "alert": INDICATOR_DETECTED, "unavailable": INDICATOR_UNAVAILABLE}
+    for state in ("clear", "alert"):
+        color = saved.get(state)
+        if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            colors[state] = color.lower()
 
-    panel = tk.Frame(root, bg=panel_color, padx=14, pady=12)
-    panel.pack(fill="both", expand=True)
-
-    status = tk.StringVar(value="Checking capture protection…")
-    detail = tk.StringVar(value="Waiting for first scan")
-    base_font = font.nametofont("TkDefaultFont")
-    status_font = (base_font.actual("family"), max(13, base_font.actual("size")), "bold")
-    header = tk.Frame(panel, bg=panel_color)
-    header.pack(fill="x", pady=(0, 8))
-    tk.Label(
-        header, textvariable=status, font=status_font, bg=panel_color, fg=text_color
-    ).pack(side="left")
-
-    size = max(34, base_font.metrics("linespace") + 16)
-    indicator = tk.Canvas(header, width=size, height=size, bg=panel_color, highlightthickness=0)
-    indicator.pack(side="right", padx=(14, 0))
-    indicator.create_oval(3, 5, size - 1, size - 1, fill="#090d18", outline="")
-    light = indicator.create_oval(
-        2, 2, size - 4, size - 4, fill=INDICATOR_UNAVAILABLE, outline="#e8efff", width=1
-    )
-    indicator.create_oval(size * 0.23, size * 0.20, size * 0.39, size * 0.33, fill="#f4f7ff", outline="")
-
-    table = ttk.Frame(panel)
-    table.pack(fill="both", expand=True)
-    style = ttk.Style(root)
-    style.theme_use("clam")
-    style.configure(
-        "Detector.Treeview", background=table_color, fieldbackground=table_color, foreground=text_color,
-        rowheight=base_font.metrics("linespace") + 9, borderwidth=0,
-    )
-    style.configure("Detector.Treeview.Heading", background=heading_color, foreground=text_color, relief="flat")
-    style.map("Detector.Treeview.Heading", background=[("active", heading_color)])
-    style.map("Detector.Treeview", background=[("selected", "#375681")], foreground=[("selected", text_color)])
-    columns = ("capture", "process", "pid", "state")
-    results = ttk.Treeview(table, columns=columns, show="headings", height=3, style="Detector.Treeview")
-    results.tag_configure("recent", foreground=muted_text)
-    for column, label, sample, stretch in (
-        ("capture", "Detection", "Excluded from capture", False),
-        ("process", "Process", "example-process.exe", True),
-        ("pid", "PID", "4294967295", False),
-        ("state", "State", "Current", False),
-    ):
-        results.heading(column, text=label, anchor="w")
-        results.column(column, width=base_font.measure(sample) + 16, stretch=stretch)
-
-    scrollbar = ttk.Scrollbar(table, orient="vertical", command=results.yview)
-    results.configure(yscrollcommand=scrollbar.set)
-    scrollbar.pack(side="right", fill="y")
-    results.pack(side="left", fill="both", expand=True)
-    tk.Label(panel, textvariable=detail, bg=panel_color, fg=muted_text).pack(anchor="w", pady=(7, 0))
+    canvas = tk.Canvas(root, highlightthickness=0, borderwidth=0)
+    canvas.pack(fill="both", expand=True)
+    light = canvas.create_oval(0, 0, 0, 0, outline="")
+    position = (max(0, root.winfo_screenwidth() - diameter.get() - 24), 24)
+    coords = saved.get("position")
+    if isinstance(coords, list) and len(coords) == 2 and all(type(value) is int and abs(value) < 2**31 for value in coords):
+        monitor_from_point = ct.windll.user32.MonitorFromPoint
+        monitor_from_point.argtypes = (win.POINT, win.DWORD)
+        monitor_from_point.restype = win.HMONITOR
+        center = win.POINT(coords[0] + diameter.get() // 2, coords[1] + diameter.get() // 2)
+        if monitor_from_point(center, 0):
+            position = tuple(coords)
 
     recent: dict[ProtectedProcess, float] = {}
-    previous_rows = None
+    current = set()
+    status = "Waiting for first scan"
+    detail = ""
+    state = "unavailable"
     refresh_timer = None
+    drag_origin = None
+    dragged = False
+
+    def paint():
+        mask = next(key for key in ("#ff00ff", "#00ffff", "#ffff00") if key not in colors.values())
+        if canvas.cget("background") != mask:
+            root.configure(background=mask)
+            canvas.configure(background=mask)
+            root.attributes("-transparentcolor", mask)
+        canvas.itemconfigure(light, fill=colors[state])
+
+    def place(x, y):
+        nonlocal position
+        position = (x, y)
+        size = diameter.get()
+        root.geometry(f"{size}x{size}+{x}+{y}")
+        canvas.coords(light, 0, 0, size, size)
+
+    def save_settings():
+        data = {"size": diameter.get(), "clear": colors["clear"], "alert": colors["alert"], "position": position}
+        temp = settings_path.with_suffix(f".{os.getpid()}.tmp")
+        with suppress(OSError):
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                temp.write_text(json.dumps(data), encoding="utf-8")
+                temp.replace(settings_path)
+            finally:
+                temp.unlink(missing_ok=True)
+
+    def resize():
+        place(*position)
+        save_settings()
+
+    def choose_color(key, title):
+        _, selected = colorchooser.askcolor(colors[key], title=title, parent=root)
+        if selected:
+            colors[key] = selected.lower()
+            paint()
+            save_settings()
+
+    def popup(menu, event):
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    details_menu = tk.Menu(root, tearoff=False, disabledforeground="#333333")
+
+    def show_details(event):
+        details_menu.delete(0, "end")
+        details_menu.add_command(label=status, state="disabled")
+        if detail:
+            details_menu.add_command(label=detail, state="disabled")
+        ordered = sorted(recent, key=lambda item: (item not in current, item.name.casefold(), item.pid, item.affinity))
+        if ordered:
+            details_menu.add_separator()
+        for item in ordered:
+            suffix = " (recent)" if item not in current else ""
+            label = f"{item.name} (PID {item.pid or 'unknown'})  ·  {CAPTURE_MODES[item.affinity]}{suffix}"
+            details_menu.add_command(label=label, state="disabled")
+        popup(details_menu, event)
+
+    settings_menu = tk.Menu(root, tearoff=False)
+    sizes = tk.Menu(settings_menu, tearoff=False)
+    for size in DOT_SIZES:
+        sizes.add_radiobutton(label=f"{size} px", variable=diameter, value=size, command=resize)
+    settings_menu.add_cascade(label="Dot size", menu=sizes)
+    settings_menu.add_command(label="Clear color…", command=lambda: choose_color("clear", "Clear color"))
+    settings_menu.add_command(label="Alert color…", command=lambda: choose_color("alert", "Alert color"))
+    settings_menu.add_separator()
+    settings_menu.add_command(label="Exit", command=root.destroy)
+
+    def start_drag(event):
+        nonlocal drag_origin, dragged
+        drag_origin = (event.x_root, event.y_root, *position)
+        dragged = False
+
+    def move_dot(event):
+        nonlocal dragged
+        if drag_origin is None:
+            return
+        start_x, start_y, x, y = drag_origin
+        dx, dy = event.x_root - start_x, event.y_root - start_y
+        if dragged or max(abs(dx), abs(dy)) >= 3:
+            dragged = True
+            place(x + dx, y + dy)
+
+    def end_drag(event):
+        nonlocal drag_origin
+        if drag_origin is None:
+            return
+        drag_origin = None
+        if dragged:
+            save_settings()
+        else:
+            show_details(event)
+
+    canvas.bind("<ButtonPress-1>", start_drag)
+    canvas.bind("<B1-Motion>", move_dot)
+    canvas.bind("<ButtonRelease-1>", end_drag)
+    canvas.bind("<ButtonRelease-3>", lambda event: popup(settings_menu, event))
 
     def refresh():
-        nonlocal previous_rows, refresh_timer
+        nonlocal current, status, detail, state, refresh_timer
         now = time.monotonic()
         current = set()
-        light_color = INDICATOR_UNAVAILABLE
+        state = "unavailable"
         try:
             result = scanner.scan()
-        except OSError as error:
-            status.set("Scan failed. Retrying…")
-            detail.set(f"Windows error {error.winerror or error.errno or 'unknown'}")
+        except OSError:
+            status = "Scan unavailable"
+            detail = "Retrying…"
         else:
             current = set(result.protected)
             recent.update((finding, now) for finding in current)
             if current:
-                status.set("Capture protection detected")
-                light_color = INDICATOR_DETECTED
+                status = "Capture protection detected"
+                state = "alert"
             elif result.readable:
-                status.set("No capture protection detected")
-                light_color = INDICATOR_CLEAR
+                status = "No capture protection detected"
+                state = "clear"
             else:
-                status.set("Scan returned no readable affinities")
+                status = "No readable windows"
             scanned_at = datetime.now().strftime("%H:%M:%S")
-            detail.set(f"Last scan {scanned_at}   |   {result.readable} read   |   {result.unreadable} unreadable")
-        indicator.itemconfigure(light, fill=light_color)
+            detail = f"Last scan {scanned_at}  ·  {result.readable} read  ·  {result.unreadable} unreadable"
+        paint()
 
         for finding, seen_at in list(recent.items()):
             if now - seen_at >= RECENT_SECONDS:
                 del recent[finding]
-
-        ordered = sorted(
-            recent, key=lambda item: (item not in current, item.name.casefold(), item.pid, item.affinity)
-        )
-        rows = [
-            (CAPTURE_MODES[item.affinity], item.name, item.pid or "Unknown",
-             "Current" if item in current else "Recent")
-            for item in ordered
-        ]
-        if rows != previous_rows:
-            top = results.yview()[0]
-            results.delete(*results.get_children())
-            for row in rows:
-                results.insert("", "end", values=row, tags=(row[-1].lower(),))
-            results.yview_moveto(top)
-            previous_rows = rows
 
         refresh_timer = root.after(SCAN_INTERVAL_MS, refresh)
 
@@ -251,12 +320,7 @@ def show_overlay(root, scanner):
             root.after_cancel(refresh_timer)
 
     root.bind("<Destroy>", stop_refresh, add="+")
-    root.update_idletasks()
-    width = max(500, root.winfo_reqwidth())
-    height = root.winfo_reqheight()
-    root.minsize(width, height)
-    left = max(0, root.winfo_screenwidth() - width - 28)
-    root.geometry(f"{width}x{height}+{left}+28")
+    place(*position)
     refresh()
 
 
