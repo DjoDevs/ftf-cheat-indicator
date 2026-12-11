@@ -1,6 +1,6 @@
 # FTF Cheat Indicator
 
-Windows overlay checker for Flee the Facility tournaments. A red light means capture protection was detected. The table shows the detection type, process name, and PID. Green means no flags were found in the windows the scan could read. Gray means the scan is unavailable.
+Windows overlay checker for Flee the Facility. A red light means capture protection was detected. The table shows the detection type, process name, and PID. Green means no flags were found in the windows the scan could read. Gray means the scan is unavailable.
 
 **[Download FTFCheatIndicator.exe](../../releases/latest/download/FTFCheatIndicator.exe)** for Windows 10 or 11 (x64).
 
