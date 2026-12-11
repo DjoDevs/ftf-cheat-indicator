@@ -31,6 +31,10 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SCAN_INTERVAL_MS = 750
 RECENT_SECONDS = 30
 
+INDICATOR_CLEAR = "#72f358"
+INDICATOR_DETECTED = "#ff5366"
+INDICATOR_UNAVAILABLE = "#a5b3ce"
+
 CAPTURE_MODES = {
     WDA_EXCLUDEFROMCAPTURE: "Excluded from capture",
     WDA_MONITOR: "Monitor only",
@@ -131,28 +135,55 @@ def show_overlay(root, scanner):
     import tkinter as tk
     from tkinter import font, ttk
 
-    root.title("Flee External Detector")
+    root.title("FTF Cheat Indicator")
     root.attributes("-topmost", True)
 
-    panel = ttk.Frame(root, padding=12)
+    panel_color = "#151c30"
+    table_color = "#1b253d"
+    heading_color = "#293757"
+    text_color = "#f4f7ff"
+    muted_text = "#c2cde3"
+
+    panel = tk.Frame(root, bg=panel_color, padx=14, pady=12)
     panel.pack(fill="both", expand=True)
 
     status = tk.StringVar(value="Checking capture protection…")
     detail = tk.StringVar(value="Waiting for first scan")
     base_font = font.nametofont("TkDefaultFont")
-    status_font = (base_font.actual("family"), max(12, base_font.actual("size")), "bold")
-    ttk.Label(panel, textvariable=status, font=status_font).pack(anchor="w", pady=(0, 6))
+    status_font = (base_font.actual("family"), max(13, base_font.actual("size")), "bold")
+    header = tk.Frame(panel, bg=panel_color)
+    header.pack(fill="x", pady=(0, 8))
+    tk.Label(
+        header, textvariable=status, font=status_font, bg=panel_color, fg=text_color
+    ).pack(side="left")
+
+    size = max(34, base_font.metrics("linespace") + 16)
+    indicator = tk.Canvas(header, width=size, height=size, bg=panel_color, highlightthickness=0)
+    indicator.pack(side="right", padx=(14, 0))
+    indicator.create_oval(3, 5, size - 1, size - 1, fill="#090d18", outline="")
+    light = indicator.create_oval(
+        2, 2, size - 4, size - 4, fill=INDICATOR_UNAVAILABLE, outline="#e8efff", width=1
+    )
+    indicator.create_oval(size * 0.23, size * 0.20, size * 0.39, size * 0.33, fill="#f4f7ff", outline="")
 
     table = ttk.Frame(panel)
     table.pack(fill="both", expand=True)
-    columns = ("process", "pid", "capture", "state")
-    results = ttk.Treeview(table, columns=columns, show="headings", height=3)
     style = ttk.Style(root)
-    style.configure("Treeview", rowheight=base_font.metrics("linespace") + 6)
+    style.theme_use("clam")
+    style.configure(
+        "Detector.Treeview", background=table_color, fieldbackground=table_color, foreground=text_color,
+        rowheight=base_font.metrics("linespace") + 9, borderwidth=0,
+    )
+    style.configure("Detector.Treeview.Heading", background=heading_color, foreground=text_color, relief="flat")
+    style.map("Detector.Treeview.Heading", background=[("active", heading_color)])
+    style.map("Detector.Treeview", background=[("selected", "#375681")], foreground=[("selected", text_color)])
+    columns = ("capture", "process", "pid", "state")
+    results = ttk.Treeview(table, columns=columns, show="headings", height=3, style="Detector.Treeview")
+    results.tag_configure("recent", foreground=muted_text)
     for column, label, sample, stretch in (
+        ("capture", "Detection", "Excluded from capture", False),
         ("process", "Process", "example-process.exe", True),
         ("pid", "PID", "4294967295", False),
-        ("capture", "Capture mode", "Excluded from capture", False),
         ("state", "State", "Current", False),
     ):
         results.heading(column, text=label, anchor="w")
@@ -162,7 +193,7 @@ def show_overlay(root, scanner):
     results.configure(yscrollcommand=scrollbar.set)
     scrollbar.pack(side="right", fill="y")
     results.pack(side="left", fill="both", expand=True)
-    ttk.Label(panel, textvariable=detail).pack(anchor="w", pady=(6, 0))
+    tk.Label(panel, textvariable=detail, bg=panel_color, fg=muted_text).pack(anchor="w", pady=(7, 0))
 
     recent: dict[ProtectedProcess, float] = {}
     previous_rows = None
@@ -172,6 +203,7 @@ def show_overlay(root, scanner):
         nonlocal previous_rows, refresh_timer
         now = time.monotonic()
         current = set()
+        light_color = INDICATOR_UNAVAILABLE
         try:
             result = scanner.scan()
         except OSError as error:
@@ -182,12 +214,15 @@ def show_overlay(root, scanner):
             recent.update((finding, now) for finding in current)
             if current:
                 status.set("Capture protection detected")
+                light_color = INDICATOR_DETECTED
             elif result.readable:
                 status.set("No capture protection detected")
+                light_color = INDICATOR_CLEAR
             else:
                 status.set("Scan returned no readable affinities")
             scanned_at = datetime.now().strftime("%H:%M:%S")
             detail.set(f"Last scan {scanned_at}   |   {result.readable} read   |   {result.unreadable} unreadable")
+        indicator.itemconfigure(light, fill=light_color)
 
         for finding, seen_at in list(recent.items()):
             if now - seen_at >= RECENT_SECONDS:
@@ -197,7 +232,7 @@ def show_overlay(root, scanner):
             recent, key=lambda item: (item not in current, item.name.casefold(), item.pid, item.affinity)
         )
         rows = [
-            (item.name, item.pid or "Unknown", CAPTURE_MODES[item.affinity],
+            (CAPTURE_MODES[item.affinity], item.name, item.pid or "Unknown",
              "Current" if item in current else "Recent")
             for item in ordered
         ]
@@ -205,7 +240,7 @@ def show_overlay(root, scanner):
             top = results.yview()[0]
             results.delete(*results.get_children())
             for row in rows:
-                results.insert("", "end", values=row)
+                results.insert("", "end", values=row, tags=(row[-1].lower(),))
             results.yview_moveto(top)
             previous_rows = rows
 
@@ -217,7 +252,7 @@ def show_overlay(root, scanner):
 
     root.bind("<Destroy>", stop_refresh, add="+")
     root.update_idletasks()
-    width = max(460, root.winfo_reqwidth())
+    width = max(500, root.winfo_reqwidth())
     height = root.winfo_reqheight()
     root.minsize(width, height)
     left = max(0, root.winfo_screenwidth() - width - 28)
@@ -227,12 +262,12 @@ def show_overlay(root, scanner):
 
 def main():
     if sys.platform != "win32":
-        raise SystemExit("Flee External Detector requires Windows.")
+        raise SystemExit("FTF Cheat Indicator requires Windows to read desktop capture protection.")
 
     try:
         import tkinter as tk
     except ImportError:
-        raise SystemExit("Install Python with Tcl/Tk support to run Flee External Detector.") from None
+        raise SystemExit("Install Python with Tcl/Tk support to run FTF Cheat Indicator.") from None
 
     root = tk.Tk()
     show_overlay(root, DesktopScanner())
